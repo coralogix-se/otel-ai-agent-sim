@@ -27,6 +27,7 @@ CURSOR_USAGE_MODELS: tuple[str, ...] = (
     "claude-sonnet-5-thinking-medium",
     "claude-sonnet-5-5-thinking-medium",
     "claude-opus-5-5-thinking-high",
+    "claude-fable-5-2-thinking-high",
     "cursor-grok-4.5-high",
     "composer-2.5-fast",
     "claude-opus-5-thinking-high",
@@ -37,26 +38,27 @@ CURSOR_USAGE_MODELS: tuple[str, ...] = (
     "claude-opus-5-5-thinking-medium",
 )
 
-# Weights tuned to cxai-dev ``cursor_events_total`` mix (7d window, Sep 2026).
+# Weights tuned to cxai-dev ``cursor_events_total`` mix; Fable 5.2 added Nov 2026.
 CURSOR_USAGE_MODEL_WEIGHTS: tuple[float, ...] = (
+    0.10,
     0.11,
-    0.12,
     0.08,
     0.07,
     0.07,
     0.06,
     0.06,
-    0.06,
     0.05,
     0.05,
     0.05,
     0.04,
     0.04,
+    0.04,
+    0.04,
     0.03,
     0.03,
+    0.03,
     0.02,
-    0.02,
-    0.02,
+    0.03,
 )
 
 # Requests surfaces seen on cxai-dev; keep tab/cli/non_ai for ai_code_lines overlap.

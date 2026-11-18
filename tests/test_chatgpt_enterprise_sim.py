@@ -1,10 +1,24 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 from prometheus_client import CollectorRegistry, generate_latest
 
-from sim.chatgpt_enterprise.runtime import ChatGPTEnterpriseSim
+from sim.chatgpt_enterprise.runtime import (
+    COSTS_SERVICE_NAME,
+    COSTS_STREAM,
+    ChatGPTEnterpriseSim,
+    _sku_model_label,
+)
+
+
+class _CaptureLogger:
+    def __init__(self) -> None:
+        self.records: list = []
+
+    def emit(self, record) -> None:
+        self.records.append(record)
 
 
 def _series_names(text: bytes) -> set[str]:
@@ -61,3 +75,38 @@ def test_chatgpt_enterprise_emit_cycle_covers_dashboard_and_posture() -> None:
     assert 'product="codex"' not in body
     assert 'family="automations"' in body
     assert 'user_approvals_mode="never"' in body
+
+
+def test_sku_model_label_matches_kb_style() -> None:
+    assert _sku_model_label("gpt-6.1-sol") == "GPT-6.1 Sol"
+    assert _sku_model_label("gpt-5.4") == "GPT-5.4"
+    assert _sku_model_label("gpt-6-luna") == "GPT-6 Luna"
+
+
+def test_chatgpt_enterprise_emits_kb_shaped_costs_logs() -> None:
+    capture = _CaptureLogger()
+    sim = ChatGPTEnterpriseSim(registry=CollectorRegistry(), logger=capture)
+    sim.emit_cycle(now=datetime(2026, 11, 17, 16, 0, tzinfo=timezone.utc))
+    assert capture.records, "expected openai.compliance.costs log records"
+    bodies = [json.loads(r.body) for r in capture.records]
+    assert all(b["stream"] == COSTS_STREAM for b in bodies)
+    sample = bodies[0]
+    assert sample["resource"]["attributes"]["service.name"] == COSTS_SERVICE_NAME
+    assert sample["resource"]["attributes"]["cx.subsystem.name"] == "chatgpt-enterprise-sim"
+    assert sample["resource"]["attributes"]["cx.dataset"] == "ai.compliance.openai"
+    assert sample["resource"]["attributes"]["cx.integration.source.type"] == "openai_integration"
+    payload = sample["data"]["payload"]
+    assert payload["product"] != "codex"
+    assert payload["identity"]["user_id"].startswith("user-")
+    billing = payload["measures"]["billing"]
+    assert len(billing) == 5
+    skus = [b["sku"] for b in billing]
+    assert skus[0].endswith(" - Cache Writes - 12hr")
+    assert skus[1].endswith(" - Cache Writes")
+    assert skus[2].endswith(" - Cached Input")
+    assert skus[3].endswith(" - Input")
+    assert skus[4].endswith(" - Output")
+    assert skus[3].startswith("GPT-")
+    assert "Gpt " not in skus[3]
+    user_ids = {b["data"]["payload"]["identity"]["user_id"] for b in bodies}
+    assert len(user_ids) >= 2

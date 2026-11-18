@@ -65,15 +65,22 @@ DEFAULTS: dict[str, str] = {
 }
 
 # Glasswing / limited — must stay out of general Claude pool.
-EXCLUDED_FROM_CLAUDE_POOL = ("claude-mythos-5", "claude-mythos-5-1")
+EXCLUDED_FROM_CLAUDE_POOL = (
+    "claude-mythos-5",
+    "claude-mythos-5-1",
+    "claude-mythos-5-2",
+)
 
 # Vendor list rates the sim should charge (input, output) USD per 1M tokens.
-# Checked 2026-11-02 against Anthropic / OpenAI / Google / Cursor docs.
-# Opus 5.5 $4/$20; Sonnet 5.5 $2/$10; Haiku 5.5 $0.10/$0.50; GPT-6.1 Sol $2/$10;
-# GPT-5.6 Sol promo $4/$20 through ≥2026-11-21; Gemini 3.8 Flash intro $0.75/$3.75 through 2026-12-31.
+# Checked 2026-11-17 against Anthropic / OpenAI / Google / Cursor docs.
+# Opus 5.5 $4/$20; Sonnet 5.5 $2/$10; Haiku 5.5 $0.10/$0.50; Fable 5.2 $8/$40;
+# GPT-6.1 Sol $2/$10; GPT-5.6 Sol promo $4/$20 through 2026-11-30;
+# Gemini 3.8 Flash intro $0.75/$3.75 through 2026-12-31;
+# Gemini 4 Argon/Carbon intro $2/$10 through 2026-11-30.
 EXPECTED_RATES: dict[str, tuple[float, float]] = {
     "claude-fable-5": (10.0, 50.0),
     "claude-fable-5-1": (10.0, 50.0),
+    "claude-fable-5-2": (8.0, 40.0),
     "claude-sonnet-5": (2.0, 10.0),
     "claude-sonnet-5-5": (2.0, 10.0),
     "claude-opus-5-5": (4.0, 20.0),
@@ -90,8 +97,14 @@ EXPECTED_RATES: dict[str, tuple[float, float]] = {
     "gpt-5.6-sol": (4.0, 20.0),
     "gpt-5.6-terra": (2.0, 12.0),
     "gpt-5.6-luna": (0.20, 1.20),
+    "gpt-5.3": (1.75, 14.0),
     "gpt-5.3-codex": (1.75, 14.0),
+    "gpt-5.2": (1.75, 14.0),
+    "gpt-5.2-codex": (1.75, 14.0),
+    "o3": (2.0, 8.0),
     "gemini-4-argon": (2.00, 10.00),
+    "gemini-4-carbon": (2.00, 10.00),
+    "gemini-4-hydrogen": (1.50, 7.50),
     "gemini-3.8-flash": (0.75, 3.75),
     "gemini-3-flash-preview": (0.50, 3.00),
     "gemini-3.1-flash-lite": (0.25, 1.50),

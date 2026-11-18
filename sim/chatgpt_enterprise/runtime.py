@@ -1,18 +1,34 @@
-"""Emit ChatGPT Dashboard + Compliance posture gauges.
+"""Emit ChatGPT Dashboard + Compliance posture gauges (+ raw costs logs).
 
 Covers both Real Query Engine maps under ``docs/query-engine-maps/chatgpt-*.md``.
 Ledger rows are hourly (``date``/``hour``); inventory is daily snapshots; counters
 are cumulative running day totals. Detection helpers emit admin-key gauges so the
 AISPM shell can mark API Platform Compliance.
+
+Member-drawer Consumption reads ``default/ai.raw.openai.compliance_logs`` stream
+``openai.compliance.costs`` (DataPrime). Shape mirrors live ``kb`` records from the
+OpenAI Usage & Cost integration.
 """
 
 from __future__ import annotations
 
+import hashlib
+import inspect
+import json
 import logging
 import random
+import uuid
 from datetime import datetime, timezone
+from typing import Any
 
+from opentelemetry._logs.severity import SeverityNumber
+from opentelemetry.trace import TraceFlags
 from prometheus_client import CollectorRegistry, Gauge
+
+try:
+    from opentelemetry.sdk._logs import LogRecord
+except ImportError:  # SDK 1.39+ no longer re-exports LogRecord
+    from opentelemetry.sdk._logs._internal import LogRecord
 
 from sim.chatgpt_enterprise.constants import (
     APPROVAL_MODES,
@@ -60,6 +76,63 @@ from sim.common.openai_compliance import (
 )
 
 log = logging.getLogger("sim.chatgpt_enterprise")
+
+COSTS_STREAM = "openai.compliance.costs"
+# Match live kb / OpenAI integration service.name (Coralogix ``serviceName`` label).
+COSTS_SERVICE_NAME = "openai-integration"
+
+
+def _sku_model_label(model: str) -> str:
+    """Format model id like kb SKUs: ``gpt-6.1-sol`` → ``GPT-6.1 Sol``."""
+    m = (model or "").strip()
+    lower = m.lower()
+    if lower.startswith("gpt-"):
+        parts = m[4:].split("-")
+        pretty: list[str] = []
+        for part in parts:
+            if not part:
+                continue
+            if part[0].isdigit():
+                pretty.append(part)
+            else:
+                pretty.append(part[:1].upper() + part[1:])
+        return "GPT-" + " ".join(pretty) if pretty else "GPT"
+    if lower.startswith("o"):
+        return m.upper() if len(m) <= 3 else m
+    return m
+
+
+def _billing_line(
+    *,
+    model_label: str,
+    suffix: str,
+    credits: float,
+    tokens: int,
+    credit_to_usd: float,
+) -> dict[str, Any]:
+    return {
+        "sku": f"{model_label} - {suffix}",
+        "cost": {"unit": "CREDITS", "value": round(credits, 6)},
+        "estimated_cost_usd": {
+            "unit": "USD",
+            "value": round(credits * credit_to_usd, 8),
+        },
+        "quantity": {"unit": "tokens", "value": int(tokens)},
+    }
+
+
+def _integration_resource(*, organization: str, cx_app: str, cx_sub: str) -> dict[str, str]:
+    """Resource attrs observed on live ``kb`` ``openai.compliance.costs`` rows."""
+    return {
+        "service.name": COSTS_SERVICE_NAME,
+        "cx.application.name": cx_app,
+        "cx.subsystem.name": cx_sub,
+        "cx.dataset": "ai.compliance.openai",
+        "cx.integration.source.type": "openai_integration",
+        "cx.integration.source.version": "1.0.0",
+        "organization": organization,
+    }
+
 
 BASE = ("organization", "cx_application_name", "cx_subsystem_name")
 COST_COMMON = BASE + ("date", "hour", "product", "model")
@@ -167,8 +240,9 @@ PROJECT_KEY = BASE + (
 
 
 class ChatGPTEnterpriseSim:
-    def __init__(self, *, registry: CollectorRegistry) -> None:
+    def __init__(self, *, registry: CollectorRegistry, logger: Any | None = None) -> None:
         self.registry = registry
+        self.logger = logger
         self.organization = default_organization()
         self.cx_app = cx_app()
         self.cx_sub = cx_sub()
@@ -399,12 +473,177 @@ class ChatGPTEnterpriseSim:
 
         self._emit_roster(day, base)
         self._emit_ledger(day, today, base, rng, day_scale)
+        self._emit_cost_logs(day, today, rng, day_scale)
         self._emit_messages_and_connectors(day, base, rng, day_scale)
         self._emit_inventory(day, base, rng)
         self._emit_posture(day, base, rng)
 
         if day != today:
             self._closed_days.add(day)
+
+    def _emit_log(self, *, stream: str, data: dict[str, Any], timestamp_ns: int) -> None:
+        if self.logger is None:
+            return
+        resource_attrs = _integration_resource(
+            organization=self.organization, cx_app=self.cx_app, cx_sub=self.cx_sub
+        )
+        body = {
+            "stream": stream,
+            "data": data,
+            "resource": {"attributes": resource_attrs},
+        }
+        attrs: dict[str, str | int | float | bool] = {
+            "stream": stream,
+            **resource_attrs,
+        }
+        kw: dict[str, Any] = {
+            "timestamp": timestamp_ns,
+            "trace_id": 0,
+            "span_id": 0,
+            "trace_flags": TraceFlags.get_default(),
+            "severity_number": SeverityNumber.INFO,
+            "severity_text": "INFO",
+            "body": json.dumps(body, separators=(",", ":")),
+            "attributes": attrs,
+        }
+        if "resource" in inspect.signature(LogRecord.__init__).parameters:
+            resource = getattr(self.logger, "resource", None)
+            if resource is not None:
+                kw["resource"] = resource
+        self.logger.emit(LogRecord(**kw))
+
+    def _stable_event_id(self, *parts: str) -> str:
+        digest = hashlib.sha256(":".join(parts).encode()).hexdigest()
+        return str(uuid.UUID(digest[:32]))
+
+    def _emit_cost_logs(
+        self,
+        day: str,
+        today: str,
+        rng: random.Random,
+        day_scale: float,
+    ) -> None:
+        """Per-user ``openai.compliance.costs`` rows for Member drawer Consumption.
+
+        Shape matches live ``kb`` records (actor SYSTEM, payload.identity.user_id,
+        measures.billing[] with CREDITS/USD). Org-wide Prometheus ledger remains
+        separate — it has no ``user_id``.
+        """
+        if self.logger is None:
+            return
+        active = [s for s in self.seats if s.status == "active"]
+        if not active:
+            active = list(self.seats)
+        hours = list(hours_for_day(day, today=today))
+        # Keep per-user density under the 5k DataPrime cap even on long windows.
+        pick_hours = hours if len(hours) <= 6 else sorted(rng.sample(hours, 6))
+        for seat in active:
+            # Mild spend skew so drawers aren't flat.
+            seat_scale = 0.35 + (hash(seat.user_id) % 100) / 100.0 * 1.8
+            for hour in pick_hours:
+                for product in PRODUCTS:
+                    if rng.random() > 0.7:
+                        continue
+                    model = rng.choice(MODELS[:3])
+                    client = rng.choice(("web", "ios", "desktop", "android"))
+                    reasoning = rng.choice(("", "low", "medium", "high"))
+                    tier = rng.choice(SERVICE_TIERS)
+                    surface = "work" if product == "Work" else "chatgpt"
+                    in_tok = int(rng.randint(2_000, 40_000) * day_scale * seat_scale)
+                    cached_tok = int(in_tok * rng.uniform(0.0, 0.35))
+                    out_tok = int(rng.randint(50, 2_500) * day_scale * seat_scale)
+                    # Rough credit rates (~kb order of magnitude).
+                    in_credits = in_tok * 0.00005
+                    cached_credits = cached_tok * 0.00001
+                    out_credits = out_tok * 0.00025
+                    credit_to_usd = 0.04
+                    # kb emits five human SKUs per row (cache-write lines often 0).
+                    model_label = _sku_model_label(model)
+                    billing = [
+                        _billing_line(
+                            model_label=model_label,
+                            suffix="Cache Writes - 12hr",
+                            credits=0.0,
+                            tokens=0,
+                            credit_to_usd=credit_to_usd,
+                        ),
+                        _billing_line(
+                            model_label=model_label,
+                            suffix="Cache Writes",
+                            credits=0.0,
+                            tokens=0,
+                            credit_to_usd=credit_to_usd,
+                        ),
+                        _billing_line(
+                            model_label=model_label,
+                            suffix="Cached Input",
+                            credits=cached_credits,
+                            tokens=cached_tok,
+                            credit_to_usd=credit_to_usd,
+                        ),
+                        _billing_line(
+                            model_label=model_label,
+                            suffix="Input",
+                            credits=in_credits,
+                            tokens=in_tok,
+                            credit_to_usd=credit_to_usd,
+                        ),
+                        _billing_line(
+                            model_label=model_label,
+                            suffix="Output",
+                            credits=out_credits,
+                            tokens=out_tok,
+                            credit_to_usd=credit_to_usd,
+                        ),
+                    ]
+                    # Logical usage hour lives in payload; OTLP sample time must be
+                    # recent — Coralogix drops log records older than ~24h on ingest.
+                    logical_ts = datetime.fromisoformat(day).replace(
+                        hour=hour, minute=59, second=59, tzinfo=timezone.utc
+                    )
+                    event_id = self._stable_event_id(
+                        "costs", seat.user_id, day, str(hour), product, model, client
+                    )
+                    data = {
+                        "type": "COSTS",
+                        "event_id": event_id,
+                        "timestamp": logical_ts.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "actor": {"id": "costs_compliance", "type": "SYSTEM"},
+                        "principal": {
+                            "id": self.organization,
+                            "type": "API_PLATFORM_ORG",
+                        },
+                        "payload": {
+                            "organization_id": self.organization,
+                            "product": product,
+                            "model": model,
+                            "surface": surface,
+                            "client": client,
+                            "reasoning": reasoning,
+                            "service_tier": tier,
+                            "day": day,
+                            "hour": hour,
+                            "identity": {
+                                "user_id": seat.user_id,
+                                "email": seat.email,
+                                "name": seat.name,
+                                "groups": [],
+                            },
+                            "measures": {
+                                "billing": billing,
+                                "usage": {
+                                    "text_input_tokens": in_tok,
+                                    "text_cached_input_tokens": cached_tok,
+                                    "text_output_tokens": out_tok,
+                                },
+                            },
+                        },
+                    }
+                    self._emit_log(
+                        stream=COSTS_STREAM,
+                        data=data,
+                        timestamp_ns=int(datetime.now(timezone.utc).timestamp() * 1_000_000_000),
+                    )
 
     def _emit_roster(self, day: str, base: dict[str, str]) -> None:
         for seat in self.seats:

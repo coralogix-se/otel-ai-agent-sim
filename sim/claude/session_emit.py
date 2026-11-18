@@ -19,10 +19,11 @@ from sim.common.env import _env_bool, _env_float, _env_int
 
 _HAIKU = "claude-haiku-5-5"
 
-# Current Anthropic API mix (checked 2026-11-02). Weights sum to 100.
+# Current Anthropic API mix (checked 2026-11-17). Weights sum to 100.
 _MODEL_MIX: tuple[tuple[str, int], ...] = (
-    ("claude-opus-5-5", 55),
-    ("claude-fable-5-1", 19),
+    ("claude-opus-5-5", 52),
+    ("claude-fable-5-2", 14),
+    ("claude-fable-5-1", 8),
     ("claude-opus-5-5[1m]", 7),
     ("claude-sonnet-5-5", 6),
     ("claude-sonnet-5", 4),

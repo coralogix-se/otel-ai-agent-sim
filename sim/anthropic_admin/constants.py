@@ -11,13 +11,14 @@ import hashlib
 import os
 import uuid
 
-# Live Admin usage models (checked 2026-11-02). Prefer current 5.5-family ids.
+# Live Admin usage models (checked 2026-11-17). Prefer current 5.5-family + Fable 5.2.
 ANTHROPIC_ADMIN_MODELS: tuple[str, ...] = (
     "claude-sonnet-5-5",
     "claude-sonnet-5",
     "claude-haiku-5-5",
     "claude-opus-5-5",
     "claude-opus-5",
+    "claude-fable-5-2",
     "claude-fable-5-1",
 )
 
@@ -172,6 +173,7 @@ _MODEL_COST_LABEL: dict[str, str] = {
     "claude-haiku-5-5": "Claude Haiku 5.5",
     "claude-opus-5-5": "Claude Opus 5.5",
     "claude-opus-5": "Claude Opus 5",
+    "claude-fable-5-2": "Claude Fable 5.2",
     "claude-fable-5-1": "Claude Fable 5.1",
     "claude-fable-5": "Claude Fable 5",
     "claude-sonnet-4-6": "Claude Sonnet 4.6",

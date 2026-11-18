@@ -210,12 +210,13 @@ ACTIVITY_LABELS = (
 
 _WEB_SEARCH_USD_EACH = 0.01
 _MODEL_WEIGHTS: dict[str, float] = {
-    "claude-sonnet-5-5": 0.34,
-    "claude-sonnet-5": 0.22,
-    "claude-haiku-5-5": 0.18,
+    "claude-sonnet-5-5": 0.32,
+    "claude-sonnet-5": 0.20,
+    "claude-haiku-5-5": 0.17,
     "claude-opus-5-5": 0.12,
     "claude-opus-5": 0.08,
-    "claude-fable-5-1": 0.06,
+    "claude-fable-5-2": 0.07,
+    "claude-fable-5-1": 0.04,
 }
 _ACTIVITY_WEIGHTS: dict[str, float] = {
     "claude_chat_viewed": 0.40,
@@ -248,10 +249,11 @@ def _insight_model_weights() -> dict[str, float]:
     return {
         "claude-opus-5-5": 0.48,
         "claude-opus-5": 0.24,
-        "claude-sonnet-5-5": 0.10,
-        "claude-sonnet-5": 0.08,
-        "claude-haiku-5-5": 0.06,
-        "claude-fable-5-1": 0.04,
+        "claude-sonnet-5-5": 0.09,
+        "claude-sonnet-5": 0.07,
+        "claude-haiku-5-5": 0.05,
+        "claude-fable-5-2": 0.05,
+        "claude-fable-5-1": 0.02,
     }
 
 

@@ -1,6 +1,6 @@
 """Fixed-cardinality catalog for the OpenAI Administration / API Platform simulator.
 
-Contract (team, 2026-09-30; models refreshed 2026-11-02): daily cost/usage gauges
+Contract (team, 2026-09-30; models refreshed 2026-11-17): daily cost/usage gauges
 with ``date``, inventory restated without ``date``, models gpt-6.1-sol-led,
 ~$700–1200/weekday.
 

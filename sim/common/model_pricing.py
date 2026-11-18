@@ -1,11 +1,13 @@
 """Per-model USD pricing for simulated LLM cost (input/output/cache tokens).
 
-Rates are USD per 1M tokens, aligned with vendor list prices (checked 2026-11-02):
+Rates are USD per 1M tokens, aligned with vendor list prices (checked 2026-11-17):
 - Anthropic: https://platform.claude.com/docs/en/about-claude/pricing
 - OpenAI / Codex: https://developers.openai.com/api/docs/pricing
 - Google Gemini: https://ai.google.dev/gemini-api/docs/pricing
 - Cursor list prices: https://cursor.com/docs/models
 - GitHub Copilot ``github.copilot.cost`` uses the same API-equivalent rates for the routed model.
+
+Promo windows move often — re-check before major demo refreshes.
 """
 from __future__ import annotations
 
@@ -36,8 +38,11 @@ def _r(inp: float, out: float, *, cache_read: float | None = None, cache_write: 
 
 # Explicit ids used in sim pools (and common aliases).
 _EXACT: dict[str, ModelRates] = {
-    # --- Anthropic Claude (checked 2026-11-02) ---
-    # Fable 5.1 cache hits are 0.025× input ($0.25); Fable 5 cache hits are 0.1× ($1).
+    # --- Anthropic Claude (checked 2026-11-17) ---
+    # Fable/Mythos 5.2: $8/$40, cache hits 0.025× ($0.20). 5.1 stays $10/$50 ($0.25 hits).
+    # Fable 5 / Mythos 5: cache hits 0.1× ($1).
+    "claude-fable-5-2": _r(8.0, 40.0, cache_read=0.20, cache_write=10.0),
+    "claude-mythos-5-2": _r(8.0, 40.0, cache_read=0.20, cache_write=10.0),
     "claude-fable-5": _r(10.0, 50.0, cache_read=1.0, cache_write=12.50),
     "claude-fable-5-1": _r(10.0, 50.0, cache_read=0.25, cache_write=12.50),
     "claude-mythos-5": _r(10.0, 50.0, cache_read=1.0, cache_write=12.50),
@@ -68,8 +73,8 @@ _EXACT: dict[str, ModelRates] = {
     "claude-opus-4.7": _r(5.0, 25.0, cache_read=0.50, cache_write=6.25),
     "claude-opus-4.6": _r(5.0, 25.0, cache_read=0.50, cache_write=6.25),
     "claude-opus-4.5": _r(5.0, 25.0, cache_read=0.50, cache_write=6.25),
-    # --- OpenAI / Codex (checked 2026-11-02) ---
-    # GPT-6 family is current; GPT-5.6 Sol promo $4/$20 through ≥2026-11-21.
+    # --- OpenAI / Codex (checked 2026-11-17) ---
+    # GPT-6 family is current; GPT-5.6 Sol promo $4/$20 through 2026-11-30 (OpenAI docs).
     "gpt-6-astra": _r(10.0, 50.0, cache_read=1.00, cache_write=12.50),
     "gpt-6.1-sol": _r(2.0, 10.0, cache_read=0.10, cache_write=2.50),
     "gpt-6.1-terra": _r(1.0, 5.0, cache_read=0.05, cache_write=1.25),
@@ -82,24 +87,33 @@ _EXACT: dict[str, ModelRates] = {
     "gpt-5.5": _r(5.0, 30.0, cache_read=0.50),
     "gpt-5.5-pro": _r(30.0, 180.0),
     "gpt-5.4": _r(2.50, 15.0, cache_read=0.25),
+    "gpt-5.4-pro": _r(30.0, 180.0),
+    "gpt-5.4-codex": _r(2.50, 15.0, cache_read=0.25),
     "gpt-5.4-mini": _r(0.75, 4.50, cache_read=0.075),
     "gpt-5.4-nano": _r(0.20, 1.25, cache_read=0.02),
+    # ChatGPT / Codex family: 5.3 and 5.2 share the $1.75/$14 list line.
+    "gpt-5.3": _r(1.75, 14.0, cache_read=0.175),
     "gpt-5.3-codex": _r(1.75, 14.0, cache_read=0.175),
     "gpt-5.3-codex-spark": _r(1.75, 14.0, cache_read=0.175),
+    "gpt-5.2": _r(1.75, 14.0, cache_read=0.175),
+    "gpt-5.2-pro": _r(21.0, 168.0),
     "gpt-5.2-codex": _r(1.75, 14.0, cache_read=0.175),
     "gpt-5.1-codex": _r(1.75, 14.0, cache_read=0.175),
     "gpt-5-codex": _r(1.75, 14.0, cache_read=0.175),
     "codex-mini-latest": _r(0.75, 4.50, cache_read=0.075),
     "o4-mini": _r(0.55, 2.20),
+    "o3": _r(2.0, 8.0, cache_read=0.50),
     "gpt-5-mini": _r(0.25, 2.00, cache_read=0.025),
     "gpt-4o": _r(2.50, 10.0, cache_read=1.25),
     "gpt-4o-mini": _r(0.15, 0.60, cache_read=0.075),
     "gpt-4.1-mini": _r(0.40, 1.60, cache_read=0.10),
     "gpt-4.1": _r(2.0, 8.0, cache_read=0.50),
-    # --- Google Gemini (checked 2026-11-02) ---
+    # --- Google Gemini (checked 2026-11-17) ---
     # 3.8 / 3.7 / 3.6 Flash intro rate through 2026-12-31 ($1.50/$7.50 after).
-    # Gemini 4 Argon intro $2/$10 through 2026-11-30 (then $4/$20).
+    # Gemini 4 Argon / Carbon intro $2/$10 through 2026-11-30 (then $4/$20).
     "gemini-4-argon": _r(2.00, 10.00, cache_read=0.10),
+    "gemini-4-carbon": _r(2.00, 10.00, cache_read=0.10),
+    "gemini-4-hydrogen": _r(1.50, 7.50, cache_read=0.075),
     "gemini-3.8-flash": _r(0.75, 3.75, cache_read=0.075),
     "gemini-3.7-flash": _r(0.75, 3.75, cache_read=0.075),
     "gemini-3.6-flash": _r(0.75, 3.75, cache_read=0.075),
@@ -148,9 +162,12 @@ _PREFIX_RULES: tuple[tuple[str, ModelRates], ...] = (
     ("cursor-grok-4.6", _r(4.00, 12.00, cache_read=1.00)),
     ("cursor-grok-4.5", _r(4.00, 18.00, cache_read=1.00)),
     ("cursor-grok-", _r(2.00, 6.00, cache_read=0.50)),
+    ("claude-fable-5-2", _r(8.0, 40.0, cache_read=0.20, cache_write=10.0)),
+    ("claude-mythos-5-2", _r(8.0, 40.0, cache_read=0.20, cache_write=10.0)),
     ("claude-fable-5-1", _r(10.0, 50.0, cache_read=0.25, cache_write=12.50)),
     ("claude-fable", _r(10.0, 50.0, cache_read=1.0, cache_write=12.50)),
-    ("claude-mythos", _r(10.0, 50.0, cache_read=0.25, cache_write=12.50)),
+    ("claude-mythos-5-1", _r(10.0, 50.0, cache_read=0.25, cache_write=12.50)),
+    ("claude-mythos", _r(10.0, 50.0, cache_read=1.0, cache_write=12.50)),
     ("claude-4.6-opus", _r(5.0, 25.0, cache_read=0.50, cache_write=6.25)),
     ("claude-4.5-opus", _r(5.0, 25.0, cache_read=0.50, cache_write=6.25)),
     ("claude-4.6-sonnet", _r(3.0, 15.0, cache_read=0.30, cache_write=3.75)),
@@ -174,9 +191,15 @@ _PREFIX_RULES: tuple[tuple[str, ModelRates], ...] = (
     ("gpt-5.5", _r(5.0, 30.0, cache_read=0.50)),
     ("gpt-5.4-mini", _r(0.75, 4.50, cache_read=0.075)),
     ("gpt-5.4-nano", _r(0.20, 1.25, cache_read=0.02)),
+    ("gpt-5.4-codex", _r(2.50, 15.0, cache_read=0.25)),
     ("gpt-5.4", _r(2.50, 15.0, cache_read=0.25)),
     ("gpt-5.3-codex", _r(1.75, 14.0, cache_read=0.175)),
+    ("gpt-5.3", _r(1.75, 14.0, cache_read=0.175)),
+    ("gpt-5.2-codex", _r(1.75, 14.0, cache_read=0.175)),
+    ("gpt-5.2", _r(1.75, 14.0, cache_read=0.175)),
     ("gpt-5-codex", _r(1.75, 14.0, cache_read=0.175)),
+    ("gemini-4-hydrogen", _r(1.50, 7.50, cache_read=0.075)),
+    ("gemini-4-carbon", _r(2.00, 10.00, cache_read=0.10)),
     ("gemini-4", _r(2.00, 10.00, cache_read=0.10)),
     ("gemini-3.8", _r(0.75, 3.75, cache_read=0.075)),
     ("gemini-3.7", _r(0.75, 3.75, cache_read=0.075)),
@@ -207,7 +230,7 @@ _PREFIX_RULES: tuple[tuple[str, ModelRates], ...] = (
     ("gpt-5-mini", _r(0.25, 2.00, cache_read=0.025)),
     ("o4-mini", _r(0.55, 2.20)),
     ("o3-mini", _r(0.55, 2.20)),
-    ("o3", _r(2.0, 8.0)),  # o3 / o3-2025-04-16 (after o3-mini so mini wins)
+    ("o3", _r(2.0, 8.0, cache_read=0.50)),  # o3 / o3-2025-04-16 (after o3-mini so mini wins)
     ("composer", _r(2.50, 15.0)),
     ("grok-", _r(1.25, 2.50, cache_read=0.20)),
     ("qwen3.7", _r(2.50, 7.50, cache_read=0.25)),
@@ -227,6 +250,8 @@ def model_rates(model: str) -> ModelRates:
     for prefix, rates in _PREFIX_RULES:
         if key.startswith(prefix):
             return rates
+    if re.search(r"fable-5-2|mythos-5-2|fable 5\.2|mythos 5\.2", key):
+        return _r(8.0, 40.0, cache_read=0.20, cache_write=10.0)
     if re.search(r"fable|mythos", key):
         return _r(10.0, 50.0, cache_read=0.25, cache_write=12.50)
     if re.search(r"opus-5-5|opus 5\.5", key):

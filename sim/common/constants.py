@@ -117,19 +117,19 @@ CLAUDE_CODE_SAMPLE_ASSISTANT_REPLIES = (
 
 # Model pools below (Claude, Codex, Cursor, Copilot, Gemini) should be reviewed regularly against
 # each vendor's current model list. ``claude-fable-5`` restored globally Jul 2026 (was briefly suspended
-# Jun 2026). Do not simulate ``claude-mythos-5`` in general pools — Glasswing / limited release only.
-# Last reviewed 2026-09-01 against Claude / Codex / Cursor / Copilot / Gemini vendor docs + cxai live telemetry.
+# Jun 2026). Do not simulate ``claude-mythos-5*`` in general pools — Glasswing / limited release only.
+# Last reviewed 2026-11-17 against Claude / Codex / Cursor / Copilot / Gemini vendor docs.
 # Dump pools + assert rates: ``python3 scripts/print_model_pools.py --check``.
 
 # Default when ``SIM_CLAUDE_MODEL`` unset and profile has no model.
-# Anthropic API aliases resolve to Sonnet/Opus/Haiku 5.5 (checked 2026-11-02).
+# Anthropic API aliases resolve to Sonnet/Opus/Haiku 5.5 (checked 2026-11-17).
 # Daily-coding default is Sonnet 5.5; account ``default`` on API/Enterprise is Opus 5.5.
 CLAUDE_CODE_DEFAULT_MODEL = "claude-sonnet-5-5"
 
 # Claude Code API model ids (https://code.claude.com/docs/en/model-config).
 # ``model`` on ``claude_code.api_request`` logs, Prometheus counters, and spans uses full ids
 # (e.g. ``claude-sonnet-5-5``), not ``/model`` aliases like ``sonnet``. ``SIM_CLAUDE_MODEL`` overrides.
-# Weighted toward current 5.5-family; keep a few 5.0 / Fable ids for mix realism.
+# Weighted toward current 5.5-family; Fable 5.2 is the current high tier (keep 5.1/5 for mix).
 _CLAUDE_CODE_MODELS = (
     "claude-sonnet-5-5",
     "claude-sonnet-5-5",
@@ -141,6 +141,8 @@ _CLAUDE_CODE_MODELS = (
     "claude-opus-5-5",
     "claude-opus-5",
     "claude-opus-4-8",
+    "claude-fable-5-2",
+    "claude-fable-5-2",
     "claude-fable-5-1",
     "claude-fable-5",
 )
@@ -209,9 +211,12 @@ CURSOR_COMPOSER_MODELS = (
     "claude-opus-5-5",
     "claude-opus-5",
     "claude-haiku-5-5",
+    "claude-fable-5-2",
     "claude-fable-5-1",
     "gemini-3.8-flash",
     "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-hydrogen",
     "gpt-6.1-sol",
     "gpt-6.1-terra",
     "gpt-6-luna",
@@ -367,21 +372,26 @@ COPILOT_CLI_MODELS = (
     "claude-opus-5-5",
     "claude-opus-5",
     "claude-opus-4-8",
+    "claude-fable-5-2",
     "claude-fable-5-1",
     "claude-fable-5",
     "gemini-3.8-flash",
     "gemini-4-argon",
+    "gemini-4-carbon",
     "mai-code-1.1-flash",
 )
 
 # Gemini CLI (https://ai.google.dev/gemini-api/docs/pricing). Default is 3.8 Flash.
-# Gemini 4 Argon intro through 2026-11-30. Gemma 4 has no paid API rate, so it is omitted.
+# Gemini 4 Argon/Carbon intro $2/$10 through 2026-11-30 (then $4/$20). Hydrogen is $1.50/$7.50.
+# Gemma 4 has no paid API rate, so it is omitted.
 GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
 
 GEMINI_CLI_MODELS = (
     "gemini-3.8-flash",
     "gemini-3.8-flash",
     "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-hydrogen",
     "gemini-3-flash-preview",
     "gemini-3.1-flash-lite",
     "gemini-2.5-flash",

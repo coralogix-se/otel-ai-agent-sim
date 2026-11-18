@@ -1,6 +1,6 @@
 # Standalone ChatGPT Enterprise simulator (adoption dashboard + AISPM compliance posture).
 # Separate from otel-openai-admin-sim (API Platform) and the generic ChatGPT agent in otel-ai-agent-sim.
-# Prometheus scraped on :9090 by otel-collector-codeagentsim.
+# Prometheus scraped on :9090; OTLP costs logs → otel-collector-codeagentsim:24317.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -27,10 +27,17 @@ spec:
             - "until nc -z otel-collector-codeagentsim 24317; do echo waiting for otel collector otlp-grpc; sleep 2; done"
       containers:
         - name: sim
-          image: 827602716714.dkr.ecr.us-west-2.amazonaws.com/otel-ai-agent-sim:demo-shape-20261112c
+          image: 827602716714.dkr.ecr.us-west-2.amazonaws.com/otel-ai-agent-sim:demo-shape-20261118a
           imagePullPolicy: Always
           command: ["python", "-m", "sim.chatgpt_enterprise"]
           env:
+            - name: OTLP_ENDPOINT
+              value: otel-collector-codeagentsim:24317
+            - name: OTLP_INSECURE
+              value: "true"
+            # Match kb OpenAI integration Coralogix serviceName.
+            - name: OTEL_SERVICE_NAME
+              value: openai-integration
             - name: PROMETHEUS_METRICS_PORT
               value: "9090"
             - name: PROMETHEUS_REMOTE_WRITE_ENABLED
