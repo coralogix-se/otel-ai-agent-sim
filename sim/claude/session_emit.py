@@ -335,11 +335,14 @@ def claude_session_cost_usd(roster_user: dict | None) -> float:
         max(1, claude_aligned_slot_count()) - n_whales + n_whales * weight
     )
     if is_sim_top_spender(roster_user):
-        # heavySessions needs ≥ 10× the average session and ≥ 5M tokens. $270 ≈ 15.5M tokens at the
-        # default 270M tokens / $4,700 ratio, above 10× the ~1.3M 7-day session average. Weekday
-        # pacing absorbs the cost; on weekends (#1 target ≈ $300) the pair overshoots by ≈ $250.
+        # heavySessions needs ≥ 10× the average session and ≥ 5M tokens. $190–250 ≈ 11–14M tokens at
+        # the default 270M tokens / $4,700 ratio; the top of the range clears 10× the ~1.3M 7-day
+        # session average. A range, not one price, so the most expensive sessions differ.
         if sim_top_spender_rank(roster_user) == 1 and _claim_token_heavy_session():
-            return _env_float("SIM_CLAUDE_TOKEN_HEAVY_SESSION_COST_USD", 270.0)
+            lo = _env_float("SIM_CLAUDE_TOKEN_HEAVY_SESSION_COST_USD_MIN", 190.0)
+            return random.uniform(
+                lo, max(lo, _env_float("SIM_CLAUDE_TOKEN_HEAVY_SESSION_COST_USD_MAX", 250.0))
+            )
         heavy_frac = _env_float("SIM_CLAUDE_HEAVY_SESSION_FRAC", 0.15)
         lo = _env_float("SIM_CLAUDE_HEAVY_SESSION_COST_USD_MIN", 100.0)
         hi = max(lo, _env_float("SIM_CLAUDE_HEAVY_SESSION_COST_USD_MAX", 150.0))

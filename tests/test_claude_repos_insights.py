@@ -159,7 +159,7 @@ def test_session_budgets_sum_to_daily_targets(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_rank_one_whale_starts_two_token_heavy_sessions_per_day(monkeypatch: pytest.MonkeyPatch) -> None:
-    """heavySessions: 2 sessions/day ≥ 5M tokens and ≥ 10× a ~1.3M session average."""
+    """heavySessions: 2 sessions/day of $190–250, ≥ 5M tokens; those above ~$226 clear 10× a ~1.3M average."""
     from sim.claude import session_emit as se
 
     monkeypatch.setattr(se, "_SESSION_STATE", {})
@@ -167,5 +167,5 @@ def test_rank_one_whale_starts_two_token_heavy_sessions_per_day(monkeypatch: pyt
     monkeypatch.setenv("SIM_CLAUDE_HEAVY_SESSION_FRAC", "0")
     assert sum(se.claude_session_plan("avery-0", _user_at(14)).tokens.values()) < 5_000_000
     heavy = [sum(se.claude_session_plan(f"sam-{i}", _user_at(17)).tokens.values()) for i in range(4)]
-    assert all(tokens >= 13_000_000 for tokens in heavy[:2])
+    assert all(10_000_000 <= tokens <= 15_000_000 for tokens in heavy[:2])
     assert all(tokens < 5_000_000 for tokens in heavy[2:])
