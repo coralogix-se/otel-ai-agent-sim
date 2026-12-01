@@ -461,12 +461,13 @@ spec:
               value: "17"
             - name: SIM_CLAUDE_HEAVY_SESSION_TOKEN_MULT
               value: "1.5"
-            # heavySessions: the #1 whale's first 2 sessions each UTC day cost $270 ≈ 15.5M tokens
-            # (≥ 10× the session average and ≥ 5M).
+            # heavySessions: the #1 whale's first 2 sessions each UTC day cost $190–250 ≈ 11–14M tokens.
             - name: SIM_CLAUDE_TOKEN_HEAVY_SESSIONS_PER_DAY
               value: "2"
-            - name: SIM_CLAUDE_TOKEN_HEAVY_SESSION_COST_USD
-              value: "270"
+            - name: SIM_CLAUDE_TOKEN_HEAVY_SESSION_COST_USD_MIN
+              value: "190"
+            - name: SIM_CLAUDE_TOKEN_HEAVY_SESSION_COST_USD_MAX
+              value: "250"
             # - name: SIM_FORCE_AGENT
             #   value: claude_code
             # - name: SIM_FORCE_AGENT
