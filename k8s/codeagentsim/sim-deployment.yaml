@@ -85,9 +85,6 @@ spec:
             # dual ``claude-code`` / ``claude-code-sessions`` (was ~2× session series).
             - name: SIM_CLAUDE_TELEMETRY_PROFILE
               value: flat
-            # Routes all Claude logs (incl. tool_result / api_error) to ai.raw.anthropic.claude_code.*, like the real integration.
-            - name: SIM_CLAUDE_MANAGED_DATASET
-              value: "true"
             - name: SIM_CLAUDE_TEAM_SUBSYSTEMS
               value: "true"
             - name: SIM_CLAUDE_CX_SUBSYSTEM_TEAMS
