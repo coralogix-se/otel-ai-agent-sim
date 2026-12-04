@@ -64,6 +64,8 @@ def test_codex_compliance_emit_cycle_creates_required_families() -> None:
 import json
 from collections import defaultdict
 
+from sim.codex_compliance import rest_logs
+from sim.codex_compliance.rest_logs import LogTarget, RestLogSender, targets_from_env
 from sim.codex_compliance.session_logs import (
     CODEX_CONTENT_STREAM,
     CODEX_STREAM,
@@ -76,12 +78,25 @@ from sim.codex_compliance.session_logs import (
 )
 
 
-class _CaptureLogger:
-    def __init__(self) -> None:
-        self.records: list = []
+class _CaptureSender:
+    """Stands in for one destination team's REST logs endpoint."""
 
-    def emit(self, record) -> None:  # noqa: ANN001
-        self.records.append(record)
+    name = "capture"
+
+    def __init__(self, *, accept: bool = True) -> None:
+        self.accept = accept
+        self.entries: list[dict] = []
+
+    def send(self, entries: list[dict]) -> bool:
+        if not self.accept:
+            return False
+        self.entries.extend(entries)
+        return True
+
+
+def _bodies(capture: _CaptureSender) -> list[dict]:
+    """What the gateway parses into ``$d``: each entry's ``text``."""
+    return [json.loads(e["text"]) for e in capture.entries]
 
 
 def _metric_sessions(payload: bytes) -> dict[str, dict[str, float]]:
@@ -99,16 +114,17 @@ def _metric_sessions(payload: bytes) -> dict[str, dict[str, float]]:
     return out
 
 
-def _sim_with_logs() -> tuple[CodexComplianceSim, _CaptureLogger, bytes]:
-    capture = _CaptureLogger()
+def _sim_with_logs() -> tuple[CodexComplianceSim, _CaptureSender, bytes]:
+    capture = _CaptureSender()
     registry = CollectorRegistry()
-    sim = CodexComplianceSim(registry=registry, logger=capture)
+    sim = CodexComplianceSim(registry=registry, log_senders=[capture])
+    sim.emit_cycle()  # the constructor stays offline; the first cycle sends the log
     return sim, capture, generate_latest(registry)
 
 
 def test_every_metric_session_has_drawer_events_with_matching_tokens() -> None:
     _, capture, payload = _sim_with_logs()
-    bodies = [json.loads(r.body) for r in capture.records]
+    bodies = _bodies(capture)
     assert {b["stream"] for b in bodies} == {CODEX_STREAM, CODEX_CONTENT_STREAM}
 
     metric = _metric_sessions(payload)
@@ -137,7 +153,7 @@ def test_every_metric_session_has_drawer_events_with_matching_tokens() -> None:
 def test_codex_event_fields_match_drawer_queries() -> None:
     sim, capture, _ = _sim_with_logs()
     seat_by_id = {s.user_id: s for s in sim.seats}
-    bodies = [json.loads(r.body) for r in capture.records]
+    bodies = _bodies(capture)
     codex = [b["data"] for b in bodies if b["stream"] == CODEX_STREAM]
     types = {d["event_details"]["detail_type"] for d in codex}
     assert types == {PROMPT_SENT, PROMPT_RESPONSE_RECEIVED, TOOL_CALL_SUGGESTED, TOOL_CALL_COMPLETED}
@@ -168,9 +184,7 @@ def test_codex_event_fields_match_drawer_queries() -> None:
 def test_content_stream_carries_prompt_and_answer_text() -> None:
     _, capture, _ = _sim_with_logs()
     content = [
-        json.loads(r.body)["data"]["event_details"]
-        for r in capture.records
-        if json.loads(r.body)["stream"] == CODEX_CONTENT_STREAM
+        b["data"]["event_details"] for b in _bodies(capture) if b["stream"] == CODEX_CONTENT_STREAM
     ]
     assert any(c.get("prompt_text") for c in content)
     assert any(c.get("response_text") for c in content)
@@ -178,14 +192,81 @@ def test_content_stream_carries_prompt_and_answer_text() -> None:
 
 def test_sessions_log_once_and_restarts_rebuild_the_same_ids() -> None:
     sim, capture, _ = _sim_with_logs()
-    first = len(capture.records)
+    first = len(capture.entries)
     sim.emit_cycle()
-    assert len(capture.records) == first, "a session's events must not repeat in one process"
+    assert len(capture.entries) == first, "a session's events must not repeat in one process"
 
     _, again, _ = _sim_with_logs()
-    ids_a = sorted(json.loads(r.body)["data"]["event_id"] for r in capture.records)
-    ids_b = sorted(json.loads(r.body)["data"]["event_id"] for r in again.records)
+    ids_a = sorted(b["data"]["event_id"] for b in _bodies(capture))
+    ids_b = sorted(b["data"]["event_id"] for b in _bodies(again))
     assert ids_a == ids_b
+
+
+def test_raw_log_entries_carry_a_subsystem_of_their_own() -> None:
+    """A TCO policy routes the log subsystem to the Compliance dataset: nothing else may use it."""
+    sim, capture, _ = _sim_with_logs()
+    assert sim.log_sub != sim.cx_sub
+    assert f'cx_subsystem_name="{sim.log_sub}"' not in generate_latest(sim.registry).decode()
+    for entry in capture.entries:
+        assert entry["applicationName"] == sim.cx_app
+        assert entry["subsystemName"] == sim.log_sub
+        assert int(entry["hiResTimestamp"]) > 0
+    for body in _bodies(capture):
+        assert set(body) == {"stream", "data", "resource"}
+        assert body["resource"]["attributes"]["cx.subsystem.name"] == sim.log_sub
+
+
+def test_refused_batch_stays_pending_for_that_target_only() -> None:
+    healthy, down = _CaptureSender(), _CaptureSender(accept=False)
+    sim = CodexComplianceSim(registry=CollectorRegistry(), log_senders=[healthy, down])
+    sim.emit_cycle()
+    delivered = len(healthy.entries)
+    assert delivered and not down.entries
+
+    down.accept = True
+    sim.emit_cycle()
+    assert len(healthy.entries) == delivered, "the healthy target must not get repeats"
+    ids = lambda c: sorted(b["data"]["event_id"] for b in _bodies(c))  # noqa: E731
+    assert ids(down) == ids(healthy)
+
+
+class _Response:
+    def __init__(self, status_code: int, text: str = "") -> None:
+        self.status_code = status_code
+        self.text = text
+
+
+class _StubSession:
+    def __init__(self, responses: list[_Response]) -> None:
+        self.responses = list(responses)
+        self.calls: list[tuple[str, bytes, dict]] = []
+
+    def post(self, url, *, data, headers, timeout):  # noqa: ANN001, ANN201
+        self.calls.append((url, data, headers))
+        return self.responses.pop(0)
+
+
+def test_rest_sender_posts_to_singles_with_the_team_key(monkeypatch) -> None:  # noqa: ANN001
+    monkeypatch.setattr(rest_logs, "_BACKOFF_S", 0)
+    monkeypatch.setenv("SIM_CODEX_COMPLIANCE_LOG_TARGETS", "KEY_A@https://ingress.a.example/, KEY_B@https://ingress.b.example")
+    monkeypatch.setenv("KEY_A", "key-a")
+    monkeypatch.delenv("KEY_B", raising=False)
+    targets = targets_from_env()
+    # KEY_B is unset, so its target is skipped instead of sending without auth.
+    assert targets == [LogTarget("KEY_A", "https://ingress.a.example/logs/v1/singles", "key-a")]
+
+    sender = RestLogSender(targets[0])
+    sender._session = stub = _StubSession([_Response(503), _Response(204)])
+    entries = [{"subsystemName": "s", "text": "{}"}]
+    assert sender.send(entries) is True, "a 5xx is retried"
+    url, data, headers = stub.calls[-1]
+    assert url == "https://ingress.a.example/logs/v1/singles"
+    assert headers["Authorization"] == "Bearer key-a"
+    assert json.loads(data) == entries
+
+    sender._session = stub = _StubSession([_Response(403, "forbidden")])
+    assert sender.send(entries) is False
+    assert len(stub.calls) == 1, "a client error is not retried"
 
 
 def test_session_timeline_ends_at_emit_time_in_order() -> None:

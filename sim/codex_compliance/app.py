@@ -10,16 +10,12 @@ import os
 import sys
 import time
 
-from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
-from opentelemetry.sdk.resources import Resource
 from prometheus_client import CollectorRegistry, start_http_server
 
 import prometheus_rw
 from sim.common.env import _env_bool, _env_int
-from sim.common.otel import _resolve_otlp_config
-from sim.codex_compliance.constants import cx_app, cx_sub
+from sim.codex_compliance.constants import cx_app, cx_sub, log_sub
+from sim.codex_compliance.rest_logs import TARGETS_ENV, RestLogSender, targets_from_env
 from sim.codex_compliance.runtime import CodexComplianceSim
 
 log = logging.getLogger("sim.codex_compliance")
@@ -35,52 +31,31 @@ def _configure_logging() -> None:
     )
 
 
-def _build_log_provider() -> LoggerProvider | None:
-    """OTLP logs for the raw Compliance log the Codex session drawer reads.
+def _build_log_senders() -> list[RestLogSender]:
+    """REST senders for the raw Compliance log the Codex session drawer reads.
 
-    Off with ``SIM_CODEX_COMPLIANCE_LOGS_ENABLED=false`` (metrics only).
+    Metrics only with ``SIM_CODEX_COMPLIANCE_LOGS_ENABLED=false`` or with no target.
     """
     if not _env_bool("SIM_CODEX_COMPLIANCE_LOGS_ENABLED", True):
-        return None
-    endpoint, insecure, headers = _resolve_otlp_config()
-    otlp_kw: dict = {"endpoint": endpoint, "insecure": insecure}
-    if headers:
-        otlp_kw["headers"] = headers
-    resource = Resource.create(
-        {
-            "service.name": os.environ.get("OTEL_SERVICE_NAME", "").strip()
-            or "openai-integration",
-            "cx.application.name": cx_app(),
-            "cx.subsystem.name": cx_sub(),
-            "cx.dataset": "ai.compliance.openai",
-            "cx.integration.source.type": "openai_integration",
-            "cx.integration.source.version": "1.0.0",
-            "deployment.environment": os.environ.get("DEPLOYMENT_ENVIRONMENT", "codeagentsim"),
-        }
-    )
-    provider = LoggerProvider(resource=resource)
-    # Startup sends every backfilled session at once (~tens of thousands of records):
-    # the queue must hold them or the processor drops the overflow.
-    provider.add_log_record_processor(
-        BatchLogRecordProcessor(
-            OTLPLogExporter(**otlp_kw),
-            max_queue_size=_env_int("SIM_CODEX_COMPLIANCE_LOG_QUEUE", 200_000),
-            schedule_delay_millis=1000.0,
-            max_export_batch_size=512,
+        return []
+    senders = [RestLogSender(target) for target in targets_from_env()]
+    if not senders:
+        log.warning("Codex Compliance raw log is off: no target in %s", TARGETS_ENV)
+    for sender in senders:
+        log.info(
+            "Codex Compliance raw log -> %s (%s) as app=%s subsystem=%s",
+            sender.name,
+            sender.url,
+            cx_app(),
+            log_sub(),
         )
-    )
-    log.info("Codex Compliance raw log -> %s", endpoint)
-    return provider
+    return senders
 
 
 def main() -> None:
     _configure_logging()
-    log_provider = _build_log_provider()
-    otlp_logger = (
-        log_provider.get_logger("openai.compliance", "1.0.0") if log_provider else None
-    )
     registry = CollectorRegistry()
-    sim = CodexComplianceSim(registry=registry, logger=otlp_logger)
+    sim = CodexComplianceSim(registry=registry, log_senders=_build_log_senders())
 
     metrics_port = _env_int("PROMETHEUS_METRICS_PORT", 9092)
     start_http_server(metrics_port, registry=registry)
@@ -123,9 +98,6 @@ def main() -> None:
     except KeyboardInterrupt:
         log.info("shutting down")
     finally:
-        if log_provider is not None:
-            log_provider.force_flush()
-            log_provider.shutdown()
         if rw_stop is not None:
             rw_stop.set()
             prometheus_rw.push_once_safe(registry, rw_url, rw_key)

@@ -11,23 +11,15 @@ cycle (no ``date``).
 
 from __future__ import annotations
 
-import inspect
 import json
 import logging
 import random
 import time
+from collections.abc import Iterator, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
-from opentelemetry._logs.severity import SeverityNumber
-from opentelemetry.sdk.resources import Resource
-from opentelemetry.trace import TraceFlags
 from prometheus_client import CollectorRegistry, Gauge
-
-try:
-    from opentelemetry.sdk._logs import LogRecord
-except ImportError:  # SDK 1.39+ no longer re-exports LogRecord
-    from opentelemetry.sdk._logs._internal import LogRecord
 
 from sim.common.env import _env_float, _env_int
 from sim.common.openai_compliance import (
@@ -63,7 +55,9 @@ from sim.codex_compliance.constants import (
     TOOL_NAMES,
     cx_app,
     cx_sub,
+    log_sub,
 )
+from sim.codex_compliance.rest_logs import BATCH_RECORDS, LogSender
 from sim.codex_compliance.session_logs import (
     SessionLogPlan,
     build_session_records,
@@ -71,9 +65,6 @@ from sim.codex_compliance.session_logs import (
 )
 
 log = logging.getLogger("sim.codex_compliance")
-
-_LOG_RECORD_TAKES_RESOURCE = "resource" in inspect.signature(LogRecord.__init__).parameters
-_EMPTY_RESOURCE = Resource.get_empty()
 
 BASE_LABELS = ("organization", "cx_application_name", "cx_subsystem_name")
 EVENTS_LABELS = BASE_LABELS + (
@@ -180,16 +171,21 @@ E2E_LABELS = BASE_LABELS + ("workspace_id",)
 
 
 class CodexComplianceSim:
-    def __init__(self, *, registry: CollectorRegistry, logger: Any | None = None) -> None:
+    def __init__(
+        self, *, registry: CollectorRegistry, log_senders: Sequence[LogSender] = ()
+    ) -> None:
         self.registry = registry
-        # OTLP logger for the raw Compliance log (session drawer); None = metrics only.
-        self.logger = logger
+        # One sender per destination team for the raw Compliance log (session drawer);
+        # none = metrics only.
+        self.log_senders = tuple(log_senders)
         self.log_max_turns = max(1, _env_int("SIM_CODEX_COMPLIANCE_LOG_MAX_TURNS", 6))
         self._session_plans: dict[str, SessionLogPlan] = {}
-        self._logged_sessions: set[str] = set()
+        # Per sender, the sessions it has delivered.
+        self._logged_sessions: list[set[str]] = [set() for _ in self.log_senders]
         self.organization = default_organization()
         self.cx_app = cx_app()
         self.cx_sub = cx_sub()
+        self.log_sub = log_sub()
         self.backfill_days = max(
             14, _env_int("SIM_CODEX_COMPLIANCE_BACKFILL_DAYS", DEFAULT_BACKFILL_DAYS)
         )
@@ -479,7 +475,6 @@ class CodexComplianceSim:
             if day != today:
                 self._closed_days.add(day)
         self._emit_feed_lag()
-        self._emit_session_logs()
 
     def emit_cycle(self, *, now: datetime | None = None) -> None:
         day = date_str(now.astimezone(timezone.utc) if now else None)
@@ -488,57 +483,77 @@ class CodexComplianceSim:
         self._emit_session_logs()
 
     def _emit_session_logs(self) -> None:
-        """Send each session's raw Compliance events once per process.
+        """Send each session's raw Compliance events once per process to every target.
 
         Stamped at emit time (the session ends now), like the ChatGPT costs stream, so
         the records always ingest and fall inside the drawer's lookback. Event ids are
         stable per session, so a restart's repeats are dropped by the drawer's dedupe.
+        A batch that a target refuses stays pending there; the next cycle sends it again.
         """
-        if self.logger is None:
-            return
-        pending = [p for sid, p in self._session_plans.items() if sid not in self._logged_sessions]
-        if not pending:
-            return
-        end_ns = time.time_ns()
-        records = 0
-        for plan in pending:
+        for sender, sent in zip(self.log_senders, self._logged_sessions):
+            pending = [p for sid, p in self._session_plans.items() if sid not in sent]
+            if not pending:
+                continue
+            before = len(sent)
+            records = 0
+            for session_ids, entries in self._session_batches(pending, time.time_ns()):
+                if not sender.send(entries):
+                    break
+                sent.update(session_ids)
+                records += len(entries)
+            log.info(
+                "codex compliance raw log -> %s: %d of %d sessions, %d records",
+                sender.name,
+                len(sent) - before,
+                len(pending),
+                records,
+            )
+
+    def _session_batches(
+        self, plans: list[SessionLogPlan], end_ns: int
+    ) -> Iterator[tuple[list[str], list[dict[str, Any]]]]:
+        """Whole sessions per batch, so a refused batch leaves no session half sent."""
+        session_ids: list[str] = []
+        entries: list[dict[str, Any]] = []
+        for plan in plans:
+            session_ids.append(plan.session_id)
+            entries.extend(self._session_entries(plan, end_ns))
+            if len(entries) >= BATCH_RECORDS:
+                yield session_ids, entries
+                session_ids, entries = [], []
+        if entries:
+            yield session_ids, entries
+
+    def _session_entries(self, plan: SessionLogPlan, end_ns: int) -> list[dict[str, Any]]:
+        """REST logs API entries of one session; the gateway parses ``text`` into ``$d``."""
+        # Same envelope as the ChatGPT ``openai.compliance.costs`` records.
+        resource = {
+            "attributes": {
+                "service.name": "openai-integration",
+                "cx.application.name": self.cx_app,
+                "cx.subsystem.name": self.log_sub,
+                "cx.dataset": "ai.compliance.openai",
+                "cx.integration.source.type": "openai_integration",
+                "cx.integration.source.version": "1.0.0",
+                "organization": self.organization,
+            }
+        }
+        return [
+            {
+                "applicationName": self.cx_app,
+                # Only these records carry ``log_sub``: the TCO policy routes by it.
+                "subsystemName": self.log_sub,
+                "hiResTimestamp": str(ts_ns),
+                "severity": 3,  # info
+                "text": json.dumps(
+                    {"stream": stream, "data": data, "resource": resource},
+                    separators=(",", ":"),
+                ),
+            }
             for stream, data, ts_ns in build_session_records(
                 plan, end_ns=end_ns, max_turns=self.log_max_turns
-            ):
-                self._emit_log(stream=stream, data=data, timestamp_ns=ts_ns)
-                records += 1
-            self._logged_sessions.add(plan.session_id)
-        flush = getattr(self.logger, "force_flush", None)
-        if callable(flush):
-            flush()
-        log.info("codex compliance raw log: %d sessions, %d records", len(pending), records)
-
-    def _emit_log(self, *, stream: str, data: dict[str, Any], timestamp_ns: int) -> None:
-        # Same envelope as the ChatGPT ``openai.compliance.costs`` records.
-        resource_attrs = {
-            "service.name": "openai-integration",
-            "cx.application.name": self.cx_app,
-            "cx.subsystem.name": self.cx_sub,
-            "cx.dataset": "ai.compliance.openai",
-            "cx.integration.source.type": "openai_integration",
-            "cx.integration.source.version": "1.0.0",
-            "organization": self.organization,
-        }
-        body = {"stream": stream, "data": data, "resource": {"attributes": resource_attrs}}
-        kw: dict[str, Any] = {
-            "timestamp": timestamp_ns,
-            "trace_id": 0,
-            "span_id": 0,
-            "trace_flags": TraceFlags.get_default(),
-            "severity_number": SeverityNumber.INFO,
-            "severity_text": "INFO",
-            "body": json.dumps(body, separators=(",", ":")),
-            "attributes": {"stream": stream, **resource_attrs},
-        }
-        if _LOG_RECORD_TAKES_RESOURCE:
-            # Without one, every LogRecord runs Resource.create() (an entry-point scan).
-            kw["resource"] = getattr(self.logger, "resource", None) or _EMPTY_RESOURCE
-        self.logger.emit(LogRecord(**kw))
+            )
+        ]
 
     def _emit_feed_lag(self) -> None:
         base = self._base()
