@@ -14,7 +14,8 @@ from prometheus_client import CollectorRegistry, start_http_server
 
 import prometheus_rw
 from sim.common.env import _env_bool, _env_int
-from sim.codex_compliance.constants import cx_app, cx_sub
+from sim.codex_compliance.constants import cx_app, cx_sub, log_sub
+from sim.codex_compliance.rest_logs import TARGETS_ENV, RestLogSender, targets_from_env
 from sim.codex_compliance.runtime import CodexComplianceSim
 
 log = logging.getLogger("sim.codex_compliance")
@@ -30,10 +31,31 @@ def _configure_logging() -> None:
     )
 
 
+def _build_log_senders() -> list[RestLogSender]:
+    """REST senders for the raw Compliance log the Codex session drawer reads.
+
+    Metrics only with ``SIM_CODEX_COMPLIANCE_LOGS_ENABLED=false`` or with no target.
+    """
+    if not _env_bool("SIM_CODEX_COMPLIANCE_LOGS_ENABLED", True):
+        return []
+    senders = [RestLogSender(target) for target in targets_from_env()]
+    if not senders:
+        log.warning("Codex Compliance raw log is off: no target in %s", TARGETS_ENV)
+    for sender in senders:
+        log.info(
+            "Codex Compliance raw log -> %s (%s) as app=%s subsystem=%s",
+            sender.name,
+            sender.url,
+            cx_app(),
+            log_sub(),
+        )
+    return senders
+
+
 def main() -> None:
     _configure_logging()
     registry = CollectorRegistry()
-    sim = CodexComplianceSim(registry=registry)
+    sim = CodexComplianceSim(registry=registry, log_senders=_build_log_senders())
 
     metrics_port = _env_int("PROMETHEUS_METRICS_PORT", 9092)
     start_http_server(metrics_port, registry=registry)

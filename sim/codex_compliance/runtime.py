@@ -11,9 +11,13 @@ cycle (no ``date``).
 
 from __future__ import annotations
 
+import json
 import logging
 import random
+import time
+from collections.abc import Iterator, Sequence
 from datetime import datetime, timezone
+from typing import Any
 
 from prometheus_client import CollectorRegistry, Gauge
 
@@ -51,6 +55,13 @@ from sim.codex_compliance.constants import (
     TOOL_NAMES,
     cx_app,
     cx_sub,
+    log_sub,
+)
+from sim.codex_compliance.rest_logs import BATCH_RECORDS, LogSender
+from sim.codex_compliance.session_logs import (
+    SessionLogPlan,
+    build_session_records,
+    session_branch,
 )
 
 log = logging.getLogger("sim.codex_compliance")
@@ -155,15 +166,26 @@ TOOL_CALL_LABELS = BASE_LABELS + (
     "date",
 )
 REPO_LABELS = ("session_id", "repository_name")
+BRANCH_LABELS = ("session_id", "repository_name", "branch_name")
 E2E_LABELS = BASE_LABELS + ("workspace_id",)
 
 
 class CodexComplianceSim:
-    def __init__(self, *, registry: CollectorRegistry) -> None:
+    def __init__(
+        self, *, registry: CollectorRegistry, log_senders: Sequence[LogSender] = ()
+    ) -> None:
         self.registry = registry
+        # One sender per destination team for the raw Compliance log (session drawer);
+        # none = metrics only.
+        self.log_senders = tuple(log_senders)
+        self.log_max_turns = max(1, _env_int("SIM_CODEX_COMPLIANCE_LOG_MAX_TURNS", 6))
+        self._session_plans: dict[str, SessionLogPlan] = {}
+        # Per sender, the sessions it has delivered.
+        self._logged_sessions: list[set[str]] = [set() for _ in self.log_senders]
         self.organization = default_organization()
         self.cx_app = cx_app()
         self.cx_sub = cx_sub()
+        self.log_sub = log_sub()
         self.backfill_days = max(
             14, _env_int("SIM_CODEX_COMPLIANCE_BACKFILL_DAYS", DEFAULT_BACKFILL_DAYS)
         )
@@ -412,6 +434,11 @@ class CodexComplianceSim:
                 "Repo-tracker session repository info",
                 REPO_LABELS,
             ),
+            "branch_info": g(
+                "codex_session_branch_info",
+                "Repo-tracker session branch info",
+                BRANCH_LABELS,
+            ),
             "repo_commits": g(
                 "codex_session_commits",
                 "Repo-tracker commits per session",
@@ -453,6 +480,80 @@ class CodexComplianceSim:
         day = date_str(now.astimezone(timezone.utc) if now else None)
         self._materialize_day(day, force=True)
         self._emit_feed_lag()
+        self._emit_session_logs()
+
+    def _emit_session_logs(self) -> None:
+        """Send each session's raw Compliance events once per process to every target.
+
+        Stamped at emit time (the session ends now), like the ChatGPT costs stream, so
+        the records always ingest and fall inside the drawer's lookback. Event ids are
+        stable per session, so a restart's repeats are dropped by the drawer's dedupe.
+        A batch that a target refuses stays pending there; the next cycle sends it again.
+        """
+        for sender, sent in zip(self.log_senders, self._logged_sessions):
+            pending = [p for sid, p in self._session_plans.items() if sid not in sent]
+            if not pending:
+                continue
+            before = len(sent)
+            records = 0
+            for session_ids, entries in self._session_batches(pending, time.time_ns()):
+                if not sender.send(entries):
+                    break
+                sent.update(session_ids)
+                records += len(entries)
+            log.info(
+                "codex compliance raw log -> %s: %d of %d sessions, %d records",
+                sender.name,
+                len(sent) - before,
+                len(pending),
+                records,
+            )
+
+    def _session_batches(
+        self, plans: list[SessionLogPlan], end_ns: int
+    ) -> Iterator[tuple[list[str], list[dict[str, Any]]]]:
+        """Whole sessions per batch, so a refused batch leaves no session half sent."""
+        session_ids: list[str] = []
+        entries: list[dict[str, Any]] = []
+        for plan in plans:
+            session_ids.append(plan.session_id)
+            entries.extend(self._session_entries(plan, end_ns))
+            if len(entries) >= BATCH_RECORDS:
+                yield session_ids, entries
+                session_ids, entries = [], []
+        if entries:
+            yield session_ids, entries
+
+    def _session_entries(self, plan: SessionLogPlan, end_ns: int) -> list[dict[str, Any]]:
+        """REST logs API entries of one session; the gateway parses ``text`` into ``$d``."""
+        # Same envelope as the ChatGPT ``openai.compliance.costs`` records.
+        resource = {
+            "attributes": {
+                "service.name": "openai-integration",
+                "cx.application.name": self.cx_app,
+                "cx.subsystem.name": self.log_sub,
+                "cx.dataset": "ai.compliance.openai",
+                "cx.integration.source.type": "openai_integration",
+                "cx.integration.source.version": "1.0.0",
+                "organization": self.organization,
+            }
+        }
+        return [
+            {
+                "applicationName": self.cx_app,
+                # Only these records carry ``log_sub``: the TCO policy routes by it.
+                "subsystemName": self.log_sub,
+                "hiResTimestamp": str(ts_ns),
+                "severity": 3,  # info
+                "text": json.dumps(
+                    {"stream": stream, "data": data, "resource": resource},
+                    separators=(",", ":"),
+                ),
+            }
+            for stream, data, ts_ns in build_session_records(
+                plan, end_ns=end_ns, max_turns=self.log_max_turns
+            )
+        ]
 
     def _emit_feed_lag(self) -> None:
         base = self._base()
@@ -726,6 +827,7 @@ class CodexComplianceSim:
                     ).set(max(1, val))
 
                 session_id = f"sess-{day}-{seat.user_id[-8:]}-{model[-6:]}-{mi}"
+                session_tok: dict[str, int] = {}
                 for token_type in TOKEN_TYPES:
                     if token_type == "input":
                         val = int(uncached * share * 0.35)
@@ -747,17 +849,43 @@ class CodexComplianceSim:
                         workspace_id=seat.workspace_id,
                         date=day,
                     ).set(max(1, val))
+                    session_tok[token_type] = max(1, val)
+                session_turns = rng.randint(5, 40)
                 self._g["session_turns"].labels(
                     **base,
                     session_id=session_id,
                     workspace_id=seat.workspace_id,
                     date=day,
-                ).set(rng.randint(5, 40))
+                ).set(session_turns)
+                # The drawer sums input + output, so the events carry the metric's
+                # input / output. The metric's ``cached_input`` is not a subset of its
+                # ``input``, so the events take the day's cache-hit ratio instead.
+                cache_ratio = cached / (cached + uncached) if (cached + uncached) else 0.0
+                self._session_plans[session_id] = SessionLogPlan(
+                    session_id=session_id,
+                    user_id=seat.user_id,
+                    user_email=seat.email,
+                    workspace_id=seat.workspace_id,
+                    model=model,
+                    reasoning_effort=effort,
+                    client_id=client_id,
+                    input_tokens=session_tok["input"],
+                    cached_input_tokens=int(session_tok["input"] * cache_ratio),
+                    output_tokens=session_tok["output"],
+                    reasoning_output_tokens=session_tok["reasoning_output"],
+                    turns=session_turns,
+                )
 
                 repo = rng.choice(
                     ("coralogix/otel-ai-agent-sim", "coralogix/frontend", "acme/payments")
                 )
                 self._g["repo_info"].labels(session_id=session_id, repository_name=repo).set(1)
+                # Own rng: a draw from the day rng would shift every value after it.
+                self._g["branch_info"].labels(
+                    session_id=session_id,
+                    repository_name=repo,
+                    branch_name=session_branch(session_id),
+                ).set(1)
                 self._g["repo_commits"].labels(session_id=session_id, repository_name=repo).set(
                     rng.randint(1, 6)
                 )
