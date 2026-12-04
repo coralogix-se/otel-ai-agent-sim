@@ -57,3 +57,159 @@ def test_codex_compliance_emit_cycle_creates_required_families() -> None:
     assert 'family="remote_control_clients"' in body
     assert 'client_id="CODEX_CLI"' in body
     assert "openai_analytics_codex_client_credits{" in body
+
+
+# --- Raw Compliance log behind the Codex session drawer -------------------------------
+
+import json
+from collections import defaultdict
+
+from sim.codex_compliance.session_logs import (
+    CODEX_CONTENT_STREAM,
+    CODEX_STREAM,
+    PROMPT_RESPONSE_RECEIVED,
+    PROMPT_SENT,
+    TOOL_CALL_COMPLETED,
+    TOOL_CALL_SUGGESTED,
+    SessionLogPlan,
+    build_session_records,
+)
+
+
+class _CaptureLogger:
+    def __init__(self) -> None:
+        self.records: list = []
+
+    def emit(self, record) -> None:  # noqa: ANN001
+        self.records.append(record)
+
+
+def _metric_sessions(payload: bytes) -> dict[str, dict[str, float]]:
+    """session_id -> {token_type: value} from openai_compliance_codex_session_tokens_total."""
+    out: dict[str, dict[str, float]] = defaultdict(dict)
+    for line in payload.decode().splitlines():
+        if not line.startswith("openai_compliance_codex_session_tokens_total{"):
+            continue
+        labels, value = line.rsplit(" ", 1)
+        parts = dict(
+            kv.split("=", 1) for kv in labels[labels.index("{") + 1 : -1].split(",")
+        )
+        sid = parts["session_id"].strip('"')
+        out[sid][parts["token_type"].strip('"')] = float(value)
+    return out
+
+
+def _sim_with_logs() -> tuple[CodexComplianceSim, _CaptureLogger, bytes]:
+    capture = _CaptureLogger()
+    registry = CollectorRegistry()
+    sim = CodexComplianceSim(registry=registry, logger=capture)
+    return sim, capture, generate_latest(registry)
+
+
+def test_every_metric_session_has_drawer_events_with_matching_tokens() -> None:
+    _, capture, payload = _sim_with_logs()
+    bodies = [json.loads(r.body) for r in capture.records]
+    assert {b["stream"] for b in bodies} == {CODEX_STREAM, CODEX_CONTENT_STREAM}
+
+    metric = _metric_sessions(payload)
+    events = defaultdict(list)
+    for b in bodies:
+        if b["stream"] == CODEX_STREAM:
+            events[b["data"]["event_details"]["session_id"]].append(b["data"])
+    # The Most Expensive Sessions row id must open onto events.
+    assert set(metric) == set(events)
+
+    for sid, rows in events.items():
+        responses = [
+            r["event_details"] for r in rows
+            if r["event_details"]["detail_type"] == PROMPT_RESPONSE_RECEIVED
+        ]
+        tin = sum(r["token_usage"]["input_tokens"] for r in responses)
+        tout = sum(r["token_usage"]["output_tokens"] for r in responses)
+        assert tin == metric[sid]["input"]
+        assert tout == metric[sid]["output"]
+        for r in responses:
+            u = r["token_usage"]
+            assert 0 <= u["cached_input_tokens"] <= u["input_tokens"]
+            assert 0 <= u["reasoning_output_tokens"] <= u["output_tokens"]
+
+
+def test_codex_event_fields_match_drawer_queries() -> None:
+    sim, capture, _ = _sim_with_logs()
+    seat_by_id = {s.user_id: s for s in sim.seats}
+    bodies = [json.loads(r.body) for r in capture.records]
+    codex = [b["data"] for b in bodies if b["stream"] == CODEX_STREAM]
+    types = {d["event_details"]["detail_type"] for d in codex}
+    assert types == {PROMPT_SENT, PROMPT_RESPONSE_RECEIVED, TOOL_CALL_SUGGESTED, TOOL_CALL_COMPLETED}
+    for d in codex:
+        assert d["event_id"]
+        assert d["principal"]["id"] == d["workspace_id"]
+        seat = seat_by_id[d["actor"]["user_id"]]
+        assert d["actor"]["user_email"] == seat.email
+        assert d["event_details"]["turn_id"]
+    # Event ids are unique, so the drawer's dedupe keeps every step.
+    ids = [b["data"]["event_id"] for b in bodies]
+    assert len(ids) == len(set(ids))
+
+    # Every completion answers a suggestion of the same session.
+    suggested = {
+        (d["event_details"]["session_id"], d["event_details"]["call_id"])
+        for d in codex if d["event_details"]["detail_type"] == TOOL_CALL_SUGGESTED
+    }
+    completed = {
+        (d["event_details"]["session_id"], d["event_details"]["call_id"])
+        for d in codex if d["event_details"]["detail_type"] == TOOL_CALL_COMPLETED
+    }
+    assert completed == suggested
+    # MCP names parse as mcp__<server>__<tool> (orgMcpTools / parseCodexMcpTool).
+    assert any(d["event_details"].get("tool_name", "").startswith("mcp__") for d in codex)
+
+
+def test_content_stream_carries_prompt_and_answer_text() -> None:
+    _, capture, _ = _sim_with_logs()
+    content = [
+        json.loads(r.body)["data"]["event_details"]
+        for r in capture.records
+        if json.loads(r.body)["stream"] == CODEX_CONTENT_STREAM
+    ]
+    assert any(c.get("prompt_text") for c in content)
+    assert any(c.get("response_text") for c in content)
+
+
+def test_sessions_log_once_and_restarts_rebuild_the_same_ids() -> None:
+    sim, capture, _ = _sim_with_logs()
+    first = len(capture.records)
+    sim.emit_cycle()
+    assert len(capture.records) == first, "a session's events must not repeat in one process"
+
+    _, again, _ = _sim_with_logs()
+    ids_a = sorted(json.loads(r.body)["data"]["event_id"] for r in capture.records)
+    ids_b = sorted(json.loads(r.body)["data"]["event_id"] for r in again.records)
+    assert ids_a == ids_b
+
+
+def test_session_timeline_ends_at_emit_time_in_order() -> None:
+    plan = SessionLogPlan(
+        session_id="sess-x", user_id="user-1", user_email="a@b.c", workspace_id="ws",
+        model="gpt-5-codex", reasoning_effort="high", client_id="CODEX_CLI",
+        input_tokens=10_000, cached_input_tokens=7_000, output_tokens=2_000,
+        reasoning_output_tokens=300, turns=40,
+    )
+    end_ns = 1_800_000_000_000_000_000
+    recs = build_session_records(plan, end_ns=end_ns, max_turns=6)
+    ts = [t for _, _, t in recs]
+    assert ts == sorted(ts) and ts[-1] == end_ns
+    turns = {d["event_details"]["turn_id"] for s, d, _ in recs if s == CODEX_STREAM}
+    assert len(turns) == 6
+
+
+def test_branch_gauge_per_session() -> None:
+    _, _, payload = _sim_with_logs()
+    body = payload.decode()
+    assert "codex_session_branch_info{" in body
+    branch_sessions = {
+        line.split('session_id="', 1)[1].split('"', 1)[0]
+        for line in body.splitlines()
+        if line.startswith("codex_session_branch_info{")
+    }
+    assert branch_sessions == set(_metric_sessions(payload))

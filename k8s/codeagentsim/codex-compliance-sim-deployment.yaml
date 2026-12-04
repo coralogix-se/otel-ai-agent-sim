@@ -31,6 +31,13 @@ spec:
           imagePullPolicy: Always
           command: ["python", "-m", "sim.codex_compliance"]
           env:
+            # Raw Compliance log (openai.compliance.codex / codex_content) for the session drawer.
+            - name: OTLP_ENDPOINT
+              value: otel-collector-codeagentsim:24317
+            - name: OTLP_INSECURE
+              value: "true"
+            - name: OTEL_SERVICE_NAME
+              value: openai-integration
             - name: PROMETHEUS_METRICS_PORT
               value: "9090"
             - name: PROMETHEUS_REMOTE_WRITE_ENABLED
@@ -64,8 +71,9 @@ spec:
               cpu: 25m
               memory: 128Mi
             limits:
-              cpu: 250m
-              memory: 384Mi
+              cpu: 500m
+              # Startup queues every backfilled session's log records at once.
+              memory: 768Mi
 ---
 apiVersion: v1
 kind: Service
