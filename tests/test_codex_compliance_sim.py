@@ -213,3 +213,61 @@ def test_branch_gauge_per_session() -> None:
         if line.startswith("codex_session_branch_info{")
     }
     assert branch_sessions == set(_metric_sessions(payload))
+
+
+def test_gateway_logger_posts_internal_bulk_with_routing_headers(monkeypatch) -> None:
+    from sim.common.openai_compliance_gateway import (
+        ENTITY_TYPE,
+        SOURCE_INTEGRATION_TYPE,
+        GatewayComplianceLogger,
+    )
+
+    posted: list[tuple[str, dict[str, str], bytes]] = []
+
+    class _Resp:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b""
+
+    def fake_urlopen(req, timeout=0):  # noqa: ANN001
+        posted.append((req.full_url, dict(req.headers), req.data))
+        return _Resp()
+
+    monkeypatch.setattr(
+        "sim.common.openai_compliance_gateway.urllib.request.urlopen", fake_urlopen
+    )
+    sink = GatewayComplianceLogger(
+        base_url="http://logs-gateway:8080",
+        api_key="test-key",
+        application_name="openai-integration",
+        subsystem_name="codex-compliance-sim",
+        batch_size=10,
+    )
+
+    class _Rec:
+        def __init__(self, body: str, ts: int) -> None:
+            self.body = body
+            self.timestamp = ts
+
+    sink.emit(_Rec('{"stream":"openai.compliance.codex","data":{"event_id":"e1"}}', 1_700_000_000_000_000_000))
+    sink.force_flush()
+    assert len(posted) == 1
+    url, headers, data = posted[0]
+    assert url.endswith("/internal/logs/v1/bulk")
+    # urllib lower-cases header names
+    headers_l = {k.lower(): v for k, v in headers.items()}
+    assert headers_l["cx-source-integration-type"] == SOURCE_INTEGRATION_TYPE
+    assert headers_l["cx-entity-type"] == ENTITY_TYPE
+    assert "Bearer test-key" in headers_l["authorization"]
+    body = json.loads(data.decode())
+    assert body["applicationName"] == "openai-integration"
+    assert len(body["logEntries"]) == 1
+    assert body["logEntries"][0]["hiResTimestamp"] == "1700000000000000000"
+    assert "openai.compliance.codex" in body["logEntries"][0]["text"]

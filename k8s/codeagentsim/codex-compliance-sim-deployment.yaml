@@ -1,6 +1,11 @@
 # Standalone Codex Compliance + Analytics simulator.
 # Separate from otel-ai-agent-sim (Codex CLI spans) and otel-openai-admin-sim (API Platform).
 # Prometheus scraped on :9090 by otel-collector-codeagentsim.
+#
+# Session-drawer raw logs (openai.compliance.codex / codex_content) need logs-gateway's
+# internal route into ai.raw.openai.compliance_logs — OTLP cannot. Leave
+# SIM_CODEX_COMPLIANCE_LOGS_ENABLED=false until SIM_OPENAI_COMPLIANCE_LOGS_GATEWAY_URL
+# points at logs-gateway and CORALOGIX_PRIVATE_KEY is set (see PR #4 / AICE-1396).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,13 +36,6 @@ spec:
           imagePullPolicy: Always
           command: ["python", "-m", "sim.codex_compliance"]
           env:
-            # Raw Compliance log (openai.compliance.codex / codex_content) for the session drawer.
-            - name: OTLP_ENDPOINT
-              value: otel-collector-codeagentsim:24317
-            - name: OTLP_INSECURE
-              value: "true"
-            - name: OTEL_SERVICE_NAME
-              value: openai-integration
             - name: PROMETHEUS_METRICS_PORT
               value: "9090"
             - name: PROMETHEUS_REMOTE_WRITE_ENABLED
@@ -62,6 +60,12 @@ spec:
               value: "28"
             - name: SIM_CODEX_COMPLIANCE_VOLUME
               value: "1.0"
+            # Safe default: metrics + branch gauge only. Enable with a logs-gateway URL:
+            #   SIM_CODEX_COMPLIANCE_LOGS_ENABLED=true
+            #   SIM_OPENAI_COMPLIANCE_LOGS_GATEWAY_URL=http://logs-gateway:8080
+            #   CORALOGIX_PRIVATE_KEY=<send-your-data key>
+            - name: SIM_CODEX_COMPLIANCE_LOGS_ENABLED
+              value: "false"
           ports:
             - name: metrics
               containerPort: 9090
@@ -72,7 +76,7 @@ spec:
               memory: 128Mi
             limits:
               cpu: 500m
-              # Startup queues every backfilled session's log records at once.
+              # Raise further when enabling the startup compliance-log burst (~37k records).
               memory: 768Mi
 ---
 apiVersion: v1
