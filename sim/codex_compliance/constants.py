@@ -102,3 +102,18 @@ def cx_sub() -> str:
         os.environ.get("CODEX_COMPLIANCE_CX_SUBSYSTEM_NAME", "codex-compliance-sim").strip()
         or "codex-compliance-sim"
     )
+
+
+def log_sub() -> str:
+    """Subsystem of the raw Compliance log records, and of nothing else.
+
+    A TCO policy in each destination team routes this subsystem to
+    ``default/ai.raw.openai.compliance_logs``, so it must differ from ``cx_sub()``: earlier
+    builds sent these events over OTLP under ``cx_sub()``, in a shape the drawer cannot read.
+    """
+    return (
+        os.environ.get(
+            "CODEX_COMPLIANCE_LOG_SUBSYSTEM_NAME", "codex-compliance-raw-logs"
+        ).strip()
+        or "codex-compliance-raw-logs"
+    )
