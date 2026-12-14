@@ -31,6 +31,35 @@ spec:
           imagePullPolicy: Always
           command: ["python", "-m", "sim.codex_compliance"]
           env:
+            # Raw Compliance log (openai.compliance.codex / codex_content) for the session drawer.
+            # Sent through the REST logs API, not OTLP; one target per team: <KEY_ENV>@<ingress URL>.
+            # In each team a TCO policy must route application openai-integration + subsystem
+            # codex-compliance-raw-logs to default/ai.raw.openai.compliance_logs. Without the
+            # policy the records stay in default/logs and the drawer stays empty.
+            - name: SIM_CODEX_COMPLIANCE_LOG_TARGETS
+              value: "CORALOGIX_PRIVATE_KEY_US2@https://ingress.us2.coralogix.com,CORALOGIX_PRIVATE_KEY_EU1@https://ingress.eu1.coralogix.com,CORALOGIX_PRIVATE_KEY_ONLINEBOUTIQUE_DEV@https://ingress.us2.coralogix.com"
+            # Used by these log records only; the metrics keep CODEX_COMPLIANCE_CX_SUBSYSTEM_NAME.
+            - name: CODEX_COMPLIANCE_LOG_SUBSYSTEM_NAME
+              value: codex-compliance-raw-logs
+            # Same Send-Your-Data keys as otel-collector-codeagentsim. A missing key skips its target.
+            - name: CORALOGIX_PRIVATE_KEY_US2
+              valueFrom:
+                secretKeyRef:
+                  name: coralogix-multi-export
+                  key: private_key_us2
+                  optional: true
+            - name: CORALOGIX_PRIVATE_KEY_EU1
+              valueFrom:
+                secretKeyRef:
+                  name: coralogix-multi-export
+                  key: private_key_eu1
+                  optional: true
+            - name: CORALOGIX_PRIVATE_KEY_ONLINEBOUTIQUE_DEV
+              valueFrom:
+                secretKeyRef:
+                  name: coralogix-multi-export
+                  key: private_key_onlineboutique_dev
+                  optional: true
             - name: PROMETHEUS_METRICS_PORT
               value: "9090"
             - name: PROMETHEUS_REMOTE_WRITE_ENABLED
