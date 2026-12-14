@@ -1,0 +1,57 @@
+# NvidaAITest — small EKS cluster for otel-ai-agent-sim (US2 Coralogix only).
+# Reuses the default VPC shared with coralogixDemo (account VPC/IGW limit).
+#
+# Create: bash scripts/create-nvidaaitest-cluster.sh
+# Critical: minSize=1 and tag exclude_scale_down=true (prevents demo scale-to-zero).
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: NvidaAITest
+  region: us-west-2
+  version: "1.36"
+  tags:
+    exclude_scale_down: "true"
+    Owner: DBott
+    DemosForOB-OBDEV: DoNotDelete
+    Project: otel-ai-agent-sim
+    Environment: NvidaAITest
+
+# Prefer STANDARD (auto-upgrade at end of standard support) over EXTENDED billing.
+upgradePolicy:
+  supportType: STANDARD
+
+autoModeConfig:
+  enabled: false
+
+vpc:
+  id: vpc-077b7582dc73f76bc
+  subnets:
+    public:
+      us-west-2a:
+        id: subnet-02cae8d7cba17e578
+      us-west-2b:
+        id: subnet-0b21fa331556b919f
+      us-west-2c:
+        id: subnet-09fd255f2a77fd841
+      us-west-2d:
+        id: subnet-0972aac2da34d8e99
+
+managedNodeGroups:
+  - name: nvidaaitest-ng
+    instanceType: t3.large
+    desiredCapacity: 2
+    minSize: 1
+    maxSize: 2
+    volumeSize: 40
+    amiFamily: AmazonLinux2023
+    labels:
+      owner: DBott
+      cluster: NvidaAITest
+      exclude_scale_down: "true"
+    tags:
+      Name: NvidaAITest-ng
+      Project: otel-ai-agent-sim
+      exclude_scale_down: "true"
+      Owner: DBott
+      DemosForOB-OBDEV: DoNotDelete

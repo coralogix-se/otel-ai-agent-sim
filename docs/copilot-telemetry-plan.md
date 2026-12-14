@@ -28,7 +28,7 @@ python3 scripts/extract_copilot_har_queries.py .logs/copiloteonlineboutique-dev.
 
 - [ ] **0.1** Confirm obdev deploy target: sim in `codeagentsim` → obdev tenant; filter sim with `job=otel-ai-agent-sim` (exclude AcmeCorp `job=claude-code` noise).
 - [ ] **0.2** Set k8s env for cx498 shape before deploy:
-  - `COPILOT_CX_APPLICATION_NAME=copilot-cli`
+  - `COPILOT_CX_APPLICATION_NAME=github-copilot`
   - `COPILOT_CX_SUBSYSTEM_NAME=copilot-sessions`
   - `SIM_COPILOT_ENDUSER_PSEUDO_OPAQUE=true` (until code default flips)
 - [ ] **0.3** Optional: add `scripts/extract_copilot_har_queries.py` + commit refreshed query extract under `docs/` (not required for implementation).

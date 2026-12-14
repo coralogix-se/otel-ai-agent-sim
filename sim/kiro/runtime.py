@@ -79,11 +79,15 @@ class KiroCollector(Collector):
         rows: list[tuple[str, dict[str, str], float, float]] = []
         if always or _in_daily_window(now):
             yesterday = now.date() - timedelta(days=1)
-            stamp = _day_end(yesterday)
+            # Real Kiro stamps end-of-day; Coralogix remote_write often drops samples
+            # older than a few hours, so always-on (demo) uses ingest time while the
+            # ``date`` label still names the previous UTC day.
+            stamp = now.timestamp() if always else _day_end(yesterday)
             rows += [(n, lb, v, stamp) for n, lb, v in day_samples(yesterday)]
         if always or _in_bill_window(now):
             at = now.replace(hour=now.hour - now.hour % 6, minute=0, second=0, microsecond=0)
-            rows.append((BILL_METRIC, _bill_labels(), bill_usd(at), at.timestamp()))
+            bill_stamp = now.timestamp() if always else at.timestamp()
+            rows.append((BILL_METRIC, _bill_labels(), bill_usd(at), bill_stamp))
         yield from _families(rows)
 
 

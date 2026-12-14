@@ -1,0 +1,20 @@
+---
+description: SSH key to load before signed git commits on this machine
+alwaysApply: true
+---
+
+# Git commit signing (SSH)
+
+Commits use **SSH signing** (`gpg.format=ssh`, `commit.gpgsign=true`).
+
+- Signing key file: `~/.ssh/git1` (pubkey `~/.ssh/git1.pub`)
+- Identity comment: `david.bott@coralogix.com`
+- Do **not** assume `~/.ssh/id_ed25519` — that is a different key and will not satisfy signing.
+
+Before `git commit`, if the agent has no identities or commit fails with `Couldn't find key in agent?`:
+
+```bash
+ssh-add --apple-use-keychain ~/.ssh/git1
+```
+
+Never use `--no-gpg-sign` / skip hooks unless the user explicitly asks.

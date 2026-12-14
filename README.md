@@ -32,6 +32,8 @@ docker build --platform linux/amd64 -t <your-registry>/otel-ai-agent-sim:latest 
 
 ## Deploy on Kubernetes
 
+**Day-to-day EKS deploy (account, kubeconfig, ECR, rollout):** see **[`docs/k8s-deploy.md`](docs/k8s-deploy.md)** — cluster `coralogixDemo` in AWS account `827602716714`, namespace `codeagentsim`.
+
 There are **two** supported layouts. Pick one.
 
 ### A. `codeagentsim` namespace — in-cluster collector with **multiple Coralogix exporters**

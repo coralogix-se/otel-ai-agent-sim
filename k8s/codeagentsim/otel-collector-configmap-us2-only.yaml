@@ -2,6 +2,8 @@
 # multi-export configmap (otel-collector-configmap.yaml).
 # On IPv4-only nodes, pair with otel-collector-deployment-us2-only.yaml (initContainer pins
 # ingress.us2.coralogix.com to its A record — the hostname publishes AAAA and breaks gRPC).
+#
+# Scrape jobs mirror the multi-export collector (heavy targets use longer intervals/timeouts).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -27,30 +29,59 @@ data:
         config:
           scrape_configs:
             - job_name: otel-ai-agent-sim
-              scrape_interval: 15s
+              scrape_interval: 60s
+              scrape_timeout: 55s
               static_configs:
                 - targets:
                     - otel-ai-agent-sim:9090
             - job_name: otel-anthropic-admin-sim
-              scrape_interval: 15s
+              scrape_interval: 30s
+              scrape_timeout: 25s
               static_configs:
                 - targets:
                     - otel-anthropic-admin-sim:9090
+            - job_name: otel-openai-admin-sim
+              scrape_interval: 60s
+              scrape_timeout: 55s
+              static_configs:
+                - targets:
+                    - otel-openai-admin-sim:9090
+            - job_name: otel-codex-compliance-sim
+              scrape_interval: 60s
+              scrape_timeout: 55s
+              static_configs:
+                - targets:
+                    - otel-codex-compliance-sim:9090
+            - job_name: otel-chatgpt-enterprise-sim
+              scrape_interval: 60s
+              scrape_timeout: 55s
+              static_configs:
+                - targets:
+                    - otel-chatgpt-enterprise-sim:9090
+            - job_name: otel-kiro-sim
+              scrape_interval: 60s
+              scrape_timeout: 55s
+              static_configs:
+                - targets:
+                    - otel-kiro-sim:9090
 
     processors:
       memory_limiter:
         check_interval: 5s
         limit_mib: 2400
         spike_limit_mib: 384
+      # Metrics scrapes are large (~10–50MB); tiny batches create thousands of HTTP POSTs and timeout.
       batch:
-        timeout: 5s
-        send_batch_size: 256
+        timeout: 2s
+        send_batch_size: 8192
+        send_batch_max_size: 16384
 
     exporters:
       otlp/us2:
         endpoint: ingress.us2.coralogix.com:443
         tls:
           insecure: false
+        timeout: 30s
         headers:
           Authorization: Bearer ${env:CORALOGIX_PRIVATE_KEY_US2}
 
@@ -61,6 +92,17 @@ data:
         headers:
           Authorization: Bearer ${env:CORALOGIX_PRIVATE_KEY_US2}
         translation_strategy: UnderscoreEscapingWithoutSuffixes
+        timeout: 90s
+        max_batch_size_bytes: 3000000
+        remote_write_queue:
+          enabled: true
+          queue_size: 50000
+          num_consumers: 1
+        retry_on_failure:
+          enabled: true
+          initial_interval: 5s
+          max_interval: 30s
+          max_elapsed_time: 300s
 
     service:
       extensions: [health_check]

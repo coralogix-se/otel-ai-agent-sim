@@ -26,7 +26,7 @@ spec:
             - "until nc -z otel-collector-codeagentsim 24317; do echo waiting for otel collector otlp-grpc; sleep 2; done"
       containers:
         - name: sim
-          image: 827602716714.dkr.ecr.us-west-2.amazonaws.com/otel-ai-agent-sim:demo-shape-20261118a
+          image: 827602716714.dkr.ecr.us-west-2.amazonaws.com/otel-ai-agent-sim:demo-shape-20261214a
           imagePullPolicy: Always
           env:
             # OTLP -> otel-collector-codeagentsim; collector exports to Coralogix US2 + EU1 (no API key in this pod).
@@ -113,9 +113,11 @@ spec:
             # keeps ``gemini-cli-sessions`` so sim traffic does not mix with that filter in DataPrime/Traces.
             - name: GEMINI_CX_SUBSYSTEM_NAME
               value: gemini-cli-sessions
-            # GitHub Copilot CLI (cx498 dashboards: ``copilot-cli`` / ``copilot-sessions``).
+            # AI Apps catalog excludes code agents by service/application ``github-copilot``.
+            # ``copilot-cli`` was leaking into Application Catalog. Code Agents still
+            # matches ``service.name=github-copilot`` / ``otel.scope.name=github.copilot``.
             - name: COPILOT_CX_APPLICATION_NAME
-              value: copilot-cli
+              value: github-copilot
             - name: COPILOT_CX_SUBSYSTEM_NAME
               value: copilot-sessions
             # Dashboard DataPrime matches ``tags['otel.scope.name'] == 'github.copilot'`` (EU2 cxai-demo HAR).

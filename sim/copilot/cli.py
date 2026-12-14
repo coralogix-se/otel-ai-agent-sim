@@ -376,7 +376,7 @@ def _emit_copilot_otlp_log(
 ) -> None:
     if st.copilot_otlp_logger is None:
         return
-    cx_app = os.environ.get("COPILOT_CX_APPLICATION_NAME", "copilot-cli")
+    cx_app = os.environ.get("COPILOT_CX_APPLICATION_NAME", "github-copilot")
     cx_sub = os.environ.get("COPILOT_CX_SUBSYSTEM_NAME", "copilot-sessions")
     merged: dict[str, str | int | float | bool] = {
         **_cx_log_record_attrs(cx_app, cx_sub),
@@ -436,7 +436,7 @@ def emit_copilot_cli_session(
         raise RuntimeError("CLI trace providers not initialized")
     ver = tool_version_for("github_copilot")
     scope_nm = _copilot_otel_scope_name()
-    cx_app = os.environ.get("COPILOT_CX_APPLICATION_NAME", "copilot-cli")
+    cx_app = os.environ.get("COPILOT_CX_APPLICATION_NAME", "github-copilot")
     cx_sub = os.environ.get("COPILOT_CX_SUBSYSTEM_NAME", "copilot-sessions")
     model = _copilot_telemetry_model_id(_copilot_model_for_session(conversation_id, profile))
     if roster_user is not None:

@@ -1,7 +1,7 @@
 sim: copilot
 description: >
   GitHub Copilot CLI AI Center dashboard regressions (cx498 Copilot page + overview widgets).
-  Live sim spans use applicationName=copilot-cli (serviceName=ai-agent-engine). Tag predicates
+  Live sim spans use applicationName=github-copilot (serviceName=github-copilot). Tag predicates
   are often not filterable in DataPrime on this tenant; presence is asserted client-side via
   require_tags on raw span JSON.
 
@@ -15,7 +15,7 @@ checks:
     limit: 5
     query: |
       source spans
-      | filter $l.applicationName == 'copilot-cli'
+      | filter $l.applicationName == 'github-copilot' || $l.applicationName == 'copilot-cli' || $l.serviceName == 'github-copilot'
       | filter $l.operationName == 'invoke_agent'
       | limit 5
 
@@ -31,7 +31,7 @@ checks:
       - gen_ai.conversation.id
     query: |
       source spans
-      | filter $l.applicationName == 'copilot-cli'
+      | filter $l.applicationName == 'github-copilot' || $l.applicationName == 'copilot-cli' || $l.serviceName == 'github-copilot'
       | filter $l.operationName == 'invoke_agent'
       | limit 10
 
@@ -47,7 +47,7 @@ checks:
       - gen_ai.conversation.id
     query: |
       source spans
-      | filter $l.applicationName == 'copilot-cli'
+      | filter $l.applicationName == 'github-copilot' || $l.applicationName == 'copilot-cli' || $l.serviceName == 'github-copilot'
       | filter $l.operationName == 'invoke_agent'
       | limit 10
 
@@ -65,7 +65,7 @@ checks:
       - gen_ai.output.messages
     query: |
       source spans
-      | filter $l.applicationName == 'copilot-cli'
+      | filter $l.applicationName == 'github-copilot' || $l.applicationName == 'copilot-cli' || $l.serviceName == 'github-copilot'
       | filter $l.operationName == 'invoke_agent'
       | limit 10
 
@@ -81,7 +81,7 @@ checks:
       - github.copilot.git.repository
     query: |
       source spans
-      | filter $l.applicationName == 'copilot-cli'
+      | filter $l.applicationName == 'github-copilot' || $l.applicationName == 'copilot-cli' || $l.serviceName == 'github-copilot'
       | filter $l.operationName == 'invoke_agent'
       | limit 10
 
@@ -94,7 +94,7 @@ checks:
     limit: 5
     notes: >
       Older cx498 HARs filter serviceName github-copilot / otel.scope github.copilot.
-      Sim currently emits applicationName=copilot-cli with serviceName=ai-agent-engine.
+      Sim emits applicationName=github-copilot with serviceName=github-copilot.
     xfail: Sim serviceName is ai-agent-engine; dashboard HAR still filters github-copilot
     query: |
       source spans
